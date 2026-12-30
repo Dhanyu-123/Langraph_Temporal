@@ -49,7 +49,23 @@ class Settings:
     approval_expiry_seconds: int
 
 
+def _load_dotenv_if_present(env_path: Path = Path(".env")) -> None:
+    """Minimal .env loader (never prints values; does not override existing env vars)."""
+    if not env_path.is_file():
+        return
+    for raw in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        key = k.strip()
+        val = v.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = val
+
+
 def load_settings() -> Settings:
+    _load_dotenv_if_present()
     return Settings(
         app_db_path=Path(os.getenv("APP_DB_PATH", "data/app.db")),
         checkpoints_db_path=Path(os.getenv("CHECKPOINTS_DB_PATH", "data/checkpoints.db")),

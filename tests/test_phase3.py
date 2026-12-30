@@ -195,3 +195,14 @@ def test_classified_recovery_applies_without_reclassifying(tmp_path: Path) -> No
     out = recover_pending_inbound(adb, jwt_secret=TEST_SECRET, clock=clock)
     assert len(out) == 1 and out[0]["authorized"] is True and out[0]["resume_pending"] is True
 
+
+def test_disapproved_and_negations_never_match_approved() -> None:
+    from shared.email_jwt import classify_reply_text
+
+    assert classify_reply_text("i would say disapproved").decision == "REJECT"
+    assert classify_reply_text("not approved").decision == "REJECT"
+    assert classify_reply_text("I do not approve this request").decision == "REJECT"
+    assert classify_reply_text("unapproved").decision == "REJECT"
+    assert classify_reply_text("APPROVED, go ahead").decision == "APPROVE"
+    assert classify_reply_text("Approved yesterday, rejected today").decision == "UNCLEAR"
+

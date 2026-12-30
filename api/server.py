@@ -5,8 +5,10 @@ import os
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
+from api.chat_ui import CHAT_UI_HTML
 from shared.config import load_settings
 from shared.contract import RequestService
 
@@ -42,6 +44,10 @@ def create_api_app(service: RequestService | None = None) -> FastAPI:
         provider_mode=settings.provider_write_mode,
     )
 
+    @app.get("/", response_class=HTMLResponse)
+    def home() -> str:
+        return CHAT_UI_HTML
+
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -76,6 +82,44 @@ def create_api_app(service: RequestService | None = None) -> FastAPI:
             body=body.body,
             token=body.token,
         )
+
+    @app.post("/email/poll-imap")
+    def poll_imap() -> dict[str, object]:
+        from shared.db import connect_app_db
+        from shared.email_jwt import fetch_unread_imap_replies
+
+        replies = fetch_unread_imap_replies()
+        processed: list[dict[str, object]] = []
+        conn = connect_app_db(svc.app_db_path)
+        try:
+            for rep in replies:
+                apr = conn.execute(
+                    "SELECT thread_id FROM approval_emails WHERE message_id = ?",
+                    (rep["in_reply_to"],),
+                ).fetchone()
+                if apr is None:
+                    continue
+                override_sender = os.getenv("MANAGER_OVERRIDE_EMAIL")
+                sender = rep["sender_email"]
+                if override_sender and sender.lower() == override_sender.lower():
+                    mgr = conn.execute(
+                        "SELECT u.email FROM approval_emails a JOIN users u ON u.user_id = a.manager_id WHERE a.message_id = ?",
+                        (rep["in_reply_to"],),
+                    ).fetchone()
+                    if mgr is not None:
+                        sender = str(mgr["email"])
+                processed.append(
+                    svc.handle_manager_reply_and_fulfil(
+                        message_id=rep["message_id"],
+                        sender_email=sender,
+                        thread_id=str(apr["thread_id"]),
+                        in_reply_to=rep["in_reply_to"],
+                        body=rep["body"],
+                    )
+                )
+        finally:
+            conn.close()
+        return {"fetched": len(replies), "processed": processed}
 
     @app.post("/review/{review_id}/resolve")
     def resolve(review_id: str, body: ReviewBody) -> dict[str, object]:
